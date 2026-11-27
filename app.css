@@ -167,6 +167,11 @@ nav.pn a { color: var(--accent); text-decoration: none; touch-action: manipulati
 nav.pn a:hover { text-decoration: underline; }
 nav.pn .next { margin-inline-start: auto; }
 
+/* лицензия под главой */
+footer.lic { max-width: 760px; margin: 2.6rem auto 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5; text-align: center; }
+footer.lic a { color: var(--muted); }
+html.wait footer.lic { visibility: hidden; }
+
 .end-note {
   margin: 3rem 0 0;
   padding: 1rem 1.2rem;
