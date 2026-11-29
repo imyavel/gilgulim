@@ -365,16 +365,21 @@
   });
 
   // ----------------------------------------------------------------- попап
-  var popGroup = null, hideTimer = null, lastEvent = null;
+  /* С зажатым Shift попап едет за курсором. Shift отпустили — попап замирает:
+     мышь переходит в него через свободную строку, текст в нём можно выделить
+     и скопировать. Замерший попап закрывается, когда мышь уходит из коридора
+     «строка курсора ↔ попап», кликом мимо него, Esc и прокруткой. */
+  var popGroup = null, popLine = null, hideTimer = null, lastEvent = null;
 
   function hidePop(delay) {
     clearTimeout(hideTimer);
-    if (delay) {
-      hideTimer = setTimeout(function () { pop.classList.remove("on"); popGroup = null; }, delay);
-    } else {
-      pop.classList.remove("on");
-      popGroup = null;
-    }
+    if (delay) hideTimer = setTimeout(off, delay);
+    else off();
+  }
+  function off() {
+    pop.classList.remove("on");
+    popGroup = null;
+    if (popSelected()) window.getSelection().removeAllRanges();   // выделение в скрытом попапе ни к чему
   }
 
   function groupKey(grp) {
@@ -432,6 +437,7 @@
     pop.style.width = Math.min(col.width, mrect.width - 24) + "px";
     pop.style.left = (col.left - mrect.left + main.scrollLeft) + "px";
     var line = cursorLine(grp, y);
+    popLine = line;
     var above = line.top - mrect.top;
     var below = mrect.bottom - line.bottom;
     var top = below >= above ? farEdge(grp, line, 1) : farEdge(grp, line, -1) - pop.offsetHeight;
@@ -463,15 +469,38 @@
   // мышиные события, которые браузер досылает после касания, попап не трогают
   function afterTap() { return Date.now() - lastTap < 800; }
 
+  function popSelected() {                  // в попапе выделен текст — его копируют
+    var s = window.getSelection();
+    return !!s && !s.isCollapsed && (pop.contains(s.anchorNode) || pop.contains(s.focusNode));
+  }
+
+  // коридор: от строки, где был курсор, до дальнего края попапа, по ширине попапа
+  function inCorridor(x, y) {
+    if (!popLine) return false;
+    var r = pop.getBoundingClientRect(), pad = 12;
+    return x >= r.left - pad && x <= r.right + pad &&
+           y >= Math.min(popLine.top, r.top) - pad && y <= Math.max(popLine.bottom, r.bottom) + pad;
+  }
+
+  // замерший попап остаётся, пока мышь идёт к нему или в нём, тянет выделение или в нём выделен текст
+  function keepPop(e) {
+    return !!e.buttons || popSelected() || inCorridor(e.clientX, e.clientY);
+  }
+
+  function closePop() { hidePop(0); markWord(null); }
+
   function handle(e) {
     if (afterTap()) return;
     lastEvent = e;
     if (lang !== "ru") return;
-    if (!e.shiftKey) {
-      if (pop.classList.contains("on")) { hidePop(0); markWord(null); }
+    if (!e.shiftKey) {                       // Shift отпущен — попап замер
+      if (!pop.classList.contains("on")) return;
+      if (keepPop(e)) clearTimeout(hideTimer);
+      else closePop();
       return;
     }
     var el = document.elementFromPoint(e.clientX, e.clientY);
+    if (el && pop.contains(el)) { clearTimeout(hideTimer); return; }   // курсор в попапе — не трогаем
     var grp = el && el.closest ? el.closest(".grp") : null;
     if (!grp) { hidePop(150); markWord(null); return; }
     if (wrapGroup(grp)) el = document.elementFromPoint(e.clientX, e.clientY);
@@ -482,8 +511,14 @@
   }
 
   main.addEventListener("mousemove", handle);
-  main.addEventListener("mouseleave", function () {
-    if (!afterTap()) { hidePop(150); markWord(null); }
+  main.addEventListener("mouseleave", function (e) {
+    if (afterTap() || e.buttons || popSelected()) return;   // тянут выделение или копируют из попапа
+    hidePop(150);
+    markWord(null);
+  });
+  document.addEventListener("mousedown", function (e) {    // клик мимо замершего попапа — закрыть
+    if (afterTap() || e.shiftKey || !pop.classList.contains("on") || pop.contains(e.target)) return;
+    closePop();
   });
 
   // палец вместо мыши: касание слова — попап и подсветка, касание другого слова — попап
@@ -524,11 +559,9 @@
     if (e.key === "Shift" && lastEvent) handle({
       clientX: lastEvent.clientX, clientY: lastEvent.clientY, shiftKey: true
     });
+    else if (e.key === "Escape") closePop();
   });
-  document.addEventListener("keyup", function (e) {
-    if (e.key === "Shift") { hidePop(0); markWord(null); }
-  });
-  window.addEventListener("blur", function () { hidePop(0); markWord(null); });
+  window.addEventListener("blur", closePop);
 
   // ------------------------------------------------------------------ старт
   setLang(lang);

@@ -212,6 +212,7 @@ html.he nav.pn a { font-family: var(--hefont); font-size: 1.15rem; }
   display: none;
   max-height: 42vh;
   overflow-y: auto;
+  overscroll-behavior: contain;   /* докрутили попап до конца — текст под ним не едет (и попап не гаснет) */
 }
 #pop.on { display: block; }
 #pop .he {

@@ -20,6 +20,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, r"C:\Users\admin\.claude\bin\pw")
+sys.path.insert(0, os.path.expanduser("~/ops/pw"))     # pwlib по ~/ops/pw/playwr.md; старый путь — запасной
 from pwlib import browser  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -50,6 +51,7 @@ LAST = CHAPS[-1]
 print("ожидается из локального data.json: глав %d, сегментов %d" % (len(CHAPS), expect_segs))
 
 fails = []
+HINT_MOUSE = u"Для транслитерации зажмите Shift и водите мышью. Отпустите Shift — окно останется, текст из него можно скопировать"
 
 
 def check(cond, msg):
@@ -221,7 +223,7 @@ with browser.open_context(args.profile) as ctx:
     check(ru["toc"] == [u"Глава %d" % n for n in CHAPS], "RU: оглавление «Глава 1» … «Глава %d»" % LAST)
     check(ru["h2"] == u"Глава %d" % chap, "RU: заголовок «Глава %d» (факт: %s)" % (chap, ru["h2"]))
     check(ru["title"] == u"Глава %d · Врата кругооборотов" % chap, "RU: <title> (факт: %s)" % ru["title"])
-    check(visible(page, "#side .hint.mouse") and ru["hint"] == u"Для транслитерации зажмите Shift и водите мышью",
+    check(visible(page, "#side .hint.mouse") and ru["hint"] == HINT_MOUSE,
           "RU: подсказка видна, текст дословно (%s)" % ru["hint"])
     check(not visible(page, "#side .hint.touch"), "RU, мышь: подсказки про касание нет")
     shot(page, "desk-ru.png")
@@ -249,9 +251,59 @@ with browser.open_context(args.profile) as ctx:
           u"подсветка: «%s» ↔ %s / %s (факт: %s ↔ %s / %s)"
           % (ru_words[wi], want_he, want_tr, pp["hot"], pp["hit_he"], pp["hit_tr"]))
     shot(page, "desk-ru-popup.png")
+
+    # 2.4а Shift отпущен — попап замер: мышь доходит до него, текст выделяется; уход мыши, Esc — закрыт
+    def pop_state():
+        return page.evaluate("""() => { const p = document.getElementById('pop'), r = p.getBoundingClientRect();
+          return {on: p.classList.contains('on'), top: r.top, bottom: r.bottom, left: r.left, right: r.right,
+                  sel: String(getSelection()), he: p.querySelector('.he').textContent.trim()}; }""")
+    def he_word_xy(i):
+        return page.evaluate("(i) => { const r = document.querySelector('#pop .hw[data-i=\"' + i + '\"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }", i)
+
     page.keyboard.up("Shift")
     page.wait_for_timeout(200)
-    check(not page.evaluate("document.getElementById('pop').classList.contains('on')"), "попап скрыт после отпускания Shift")
+    p0 = pop_state()
+    check(p0["on"], "Shift отпущен — попап остаётся")
+    x0 = page.evaluate("() => { const r = document.querySelector('#art .w.hot').getBoundingClientRect(); return r.left + r.width / 2; }")
+    cy = page.evaluate("() => { const r = document.querySelector('#art .w.hot').getBoundingClientRect(); return (r.top + r.bottom) / 2; }")
+    ty = p0["top"] + 12 if p0["top"] > cy else p0["bottom"] - 12      # мышь — к попапу через свободную строку
+    page.mouse.move(x0, ty, steps=12)
+    page.wait_for_timeout(200)
+    p1 = pop_state()
+    check(p1["on"] and abs(p1["top"] - p0["top"]) < 1, "мышь дошла до замершего попапа, он на месте (top %.0f → %.0f)" % (p0["top"], p1["top"]))
+    hw = page.evaluate("() => document.querySelectorAll('#pop .hw').length")
+    a, b = he_word_xy(0), he_word_xy(min(2, hw - 1))
+    page.mouse.move(a[0] + 8, a[1])         # иврит справа налево: с конца первого слова к началу третьего
+    page.mouse.down()
+    page.mouse.move(b[0] - 8, b[1], steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(200)
+    p2 = pop_state()
+    want = " ".join(p0["he"].split()[:min(3, hw)])
+    check(p2["on"] and len(p2["sel"].strip()) >= 2 and p2["sel"].strip() in want,
+          u"в попапе выделяется текст оригинала («%s»)" % p2["sel"].strip())
+    page.mouse.move(p2["left"] + 20, 5, steps=6)   # с выделением мышь уходит — попап ждёт копирования
+    page.wait_for_timeout(200)
+    check(pop_state()["on"], "есть выделение в попапе — уход мыши его не закрывает")
+    page.mouse.click(p2["left"] + 20, 5)
+    page.wait_for_timeout(200)
+    check(not pop_state()["on"], "клик мимо попапа — закрыт")
+
+    pp = hover_word(page, sel + ' .grp[data-g="0"]', wi)
+    page.keyboard.up("Shift")
+    page.wait_for_timeout(150)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(150)
+    check(pp["on"] and not pop_state()["on"], "Esc — замерший попап закрыт")
+
+    pp = hover_word(page, sel + ' .grp[data-g="0"]', wi)
+    page.keyboard.up("Shift")
+    q = pop_state()
+    away = cy - 60 if q["top"] > cy else cy + 60     # от попапа прочь: на две строки за строку курсора
+    page.mouse.move(x0, away, steps=6)
+    page.wait_for_timeout(250)
+    check(not pop_state()["on"] and not page.evaluate("!!document.querySelector('#art .w.hot')"),
+          "мышь ушла от попапа без Shift — попап и подсветка сняты")
 
     # 2.5 попап на заголовке «Глава N»
     page.evaluate("document.getElementById('main').scrollTop = 0")
